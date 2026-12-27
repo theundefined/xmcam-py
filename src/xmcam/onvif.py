@@ -14,6 +14,7 @@ import urllib.error
 import urllib.request
 from datetime import datetime
 from typing import Optional
+from xml.sax.saxutils import unescape
 
 from .exceptions import OnvifError
 from .models import DeviceInfo, StreamUri
@@ -71,6 +72,11 @@ def _call(url: str, body: str, ns: str, timeout: float) -> str:
 def _tag(text: str, name: str) -> str:
     m = re.search(rf"<(?:\w+:)?{name}(?:\s[^>]*)?>([^<]*)</(?:\w+:)?{name}>", text)
     return m.group(1).strip() if m else ""
+
+
+def _unescape(text: str) -> str:
+    """Resolve the predefined XML entities (a password may contain any of these characters)."""
+    return unescape(text, {"&quot;": '"', "&apos;": "'"})
 
 
 def _device_url(ip: str, port: int) -> str:
@@ -166,7 +172,7 @@ def get_stream_uris(ip: str, port: int = 8899, timeout: float = 6.0) -> list[Str
         m = re.search(r"<(?:\w+:)?Uri>([^<]+)</(?:\w+:)?Uri>", text)
         if not m:
             continue
-        uri = m.group(1).strip().replace("&amp;", "&")
+        uri = _unescape(m.group(1).strip())
         su = StreamUri(uri=uri, kind="rtsp", profile=tok)
         creds = parse_rtsp_credentials(uri)
         if creds:
@@ -182,5 +188,5 @@ def get_snapshot_uris(ip: str, port: int = 8899, timeout: float = 6.0) -> list[S
         text = _call(_media_url(ip, port), body, MEDIA_NS, timeout)
         m = re.search(r"<(?:\w+:)?Uri>([^<]+)</(?:\w+:)?Uri>", text)
         if m:
-            out.append(StreamUri(uri=m.group(1).strip().replace("&amp;", "&"), kind="snapshot", profile=tok))
+            out.append(StreamUri(uri=_unescape(m.group(1).strip()), kind="snapshot", profile=tok))
     return out

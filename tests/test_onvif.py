@@ -109,3 +109,9 @@ def test_soap_fault_raises(monkeypatch):
     )
     with pytest.raises(OnvifError):
         onvif.get_device_information(IP)
+
+
+def test_stream_uri_password_is_xml_unescaped(monkeypatch):
+    escaped = STREAM.replace("TESTPASS", "a&lt;b&quot;c&amp;lt;")
+    monkeypatch.setattr(onvif, "soap_post", lambda url, body, *a: PROFILES if "GetProfiles" in body else escaped)
+    assert onvif.get_stream_uris(IP)[0].password == 'a<b"c&lt;'
