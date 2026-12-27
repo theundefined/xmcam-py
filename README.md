@@ -77,6 +77,10 @@ with DVRIPClient("192.0.2.10", user="rryp", password="...") as cam:
         print(rec.begin_time, rec.length_bytes, rec.filename)
 ```
 
+`iter_recording` and `download_recording` (in `xmcam.playback`) raise an `XMCamError` when
+the stream breaks off before the listed length; `download_recording` then leaves the
+incomplete data in the output file. Pass `stop_at_length=False` to ignore the listed length.
+
 ## Security & ethics
 
 This library can recover camera credentials and pull footage over the LAN. That
