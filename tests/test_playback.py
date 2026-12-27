@@ -139,3 +139,21 @@ def test_connection_reset_is_an_xmcam_error(fake_socket_factory, tmp_path):
     sock.recv = recv
     with pytest.raises(XMConnectionError, match="reset by peer"):
         download_recording(cam, _sized(0), tmp_path / "o.bin")
+
+
+@pytest.mark.parametrize("after_claim", [None, b""])
+def test_failed_start_keeps_the_existing_file(fake_socket_factory, tmp_path, after_claim):
+    """Claim refused, or no data at all: what an earlier attempt saved must survive."""
+    out = tmp_path / "o.bin"
+    out.write_bytes(b"EARLIER")
+    ret = 103 if after_claim is None else 100
+    cam, _ = _cam(fake_socket_factory, json_frame(1425, {"Ret": ret}) + (after_claim or b""))
+    with pytest.raises(DownloadError):
+        download_recording(cam, _sized(10240), out)
+    assert out.read_bytes() == b"EARLIER"
+
+
+def test_empty_stream_still_creates_an_empty_file(fake_socket_factory, tmp_path):
+    cam, _ = _cam(fake_socket_factory, json_frame(1425, {"Ret": 100}))
+    assert download_recording(cam, _sized(0), tmp_path / "o.bin") == 0
+    assert (tmp_path / "o.bin").read_bytes() == b""

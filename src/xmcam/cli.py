@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import shlex
 import sys
 import time
 from datetime import datetime
@@ -20,7 +21,7 @@ from pathlib import Path
 from typing import Optional, Tuple
 
 from .dvrip import DVRIP_PORT, DVRIPClient
-from .exceptions import XMCamError
+from .exceptions import DownloadError, XMCamError
 from .models import TIME_FMT
 
 # --------------------------------------------------------------------------
@@ -216,7 +217,13 @@ def cmd_pull(args) -> None:
 
             size = rec.length_bytes
 
-            def progress(written: int, _size=size, _i=i, _name=name) -> None:
+            # What an earlier run kept of this file: see the DownloadError handling below.
+            earlier = raw_part.stat().st_size if raw_part.exists() else 0
+            written = 0
+
+            def progress(n: int, _size=size, _i=i, _name=name) -> None:
+                nonlocal written
+                written = n
                 pct = (written / _size * 100) if _size else 0
                 sys.stdout.write(f"\r[{_i}/{len(recs)}] {_name}  {_human(written)} ({pct:4.0f}%)")
                 sys.stdout.flush()
@@ -225,9 +232,16 @@ def cmd_pull(args) -> None:
             try:
                 if i > 1:
                     cam.relogin()  # fresh connection per file (XM reserves the channel)
-                written = download_recording(
-                    cam, rec, raw_part, progress=progress, channel=args.channel, stream=args.stream
-                )
+                try:
+                    written = download_recording(
+                        cam, rec, raw_part, progress=progress, channel=args.channel, stream=args.stream
+                    )
+                except DownloadError as exc:
+                    # Some firmware may list more than it has. The same number of bytes twice, without
+                    # a connection error, is all there is; without this the file could never be pulled.
+                    if written == 0 or written != earlier:
+                        raise
+                    print(f"\r[{i}/{len(recs)}] WARNING {name}: {exc}; same as the last time, accepting it")
                 raw_part.replace(raw_path)
                 dt = time.time() - t0
                 rate = f"{_human(written / dt)}/s" if dt else ""
@@ -247,7 +261,7 @@ def cmd_pull(args) -> None:
             except XMCamError as exc:
                 print(f"\r[{i}/{len(recs)}] ERROR {name}: {exc}")
                 if raw_part.exists():
-                    print(f"    incomplete data kept in {raw_part.name}")
+                    print(f"    incomplete data kept; run pull again, or: xmcam convert {shlex.quote(str(raw_part))}")
         print(f"\nDownloaded {done}/{len(recs)} file(s) to {outdir}")
     finally:
         cam.close()

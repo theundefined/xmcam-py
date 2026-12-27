@@ -113,3 +113,43 @@ def test_bad_time_is_a_usage_error(cam, argv, capsys):
         cli.main(argv)
     assert exc.value.code == 2
     assert "YYYY-MM-DD HH:MM:SS" in capsys.readouterr().err
+
+
+def _short(size, error=DownloadError):
+    """A download that delivers *size* bytes and then ends early (0 = the claim was refused)."""
+
+    def download(cam, rec, path, progress=None, **kwargs):
+        if size:
+            with open(path, "wb") as fh:
+                fh.write(b"x" * size)
+            progress(size)
+        raise error("ended early")
+
+    return download
+
+
+@pytest.mark.parametrize(
+    "first, second, error, accepted",
+    [
+        (50, 50, DownloadError, True),
+        (50, 40, DownloadError, False),
+        (50, 50, XMConnectionError, False),  # the connection broke: never complete
+        (50, 0, DownloadError, False),  # claim refused, the earlier data is still there
+    ],
+)
+def test_second_identical_short_download_is_accepted(
+    cam, monkeypatch, tmp_path, capsys, first, second, error, accepted
+):
+    monkeypatch.setattr(files, "list_recordings_range", lambda *a, **kw: [_rec(1)])
+    monkeypatch.setattr(playback, "download_recording", _short(first))
+    _pull(tmp_path, "--raw-only")
+    out = capsys.readouterr().out
+    assert [p.suffix for p in tmp_path.iterdir()] == [".part"]
+    assert "xmcam convert" in out and ".xmraw.part" in out
+
+    monkeypatch.setattr(playback, "download_recording", _short(second, error))
+    _pull(tmp_path, "--raw-only")
+    out = capsys.readouterr().out
+    assert [p.suffix for p in tmp_path.iterdir()] == [".xmraw" if accepted else ".part"]
+    assert ("WARNING" in out) is accepted
+    assert f"Downloaded {int(accepted)}/1" in out
