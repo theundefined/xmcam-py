@@ -152,7 +152,10 @@ class DVRIPClient:
             raise XMConnectionError(f"send failed: {exc}") from exc
 
     def _recv_exact(self, n: int) -> Optional[bytes]:
-        """Read exactly *n* bytes. Return ``None`` on EOF/timeout before any byte."""
+        """Read *n* bytes; on EOF/timeout return what arrived so far (``None`` if nothing).
+
+        Raises :class:`XMConnectionError` when the connection breaks.
+        """
         assert self.socket is not None
         buf = bytearray()
         while len(buf) < n:
@@ -160,6 +163,8 @@ class DVRIPClient:
                 chunk = self.socket.recv(n - len(buf))
             except socket.timeout:
                 return bytes(buf) if buf else None
+            except OSError as exc:
+                raise XMConnectionError(f"receive failed: {exc}") from exc
             if not chunk:
                 return bytes(buf) if buf else None
             buf.extend(chunk)
@@ -220,15 +225,18 @@ class DVRIPClient:
         """Read one raw frame. Return ``(msgid, payload)`` or ``(None, None)`` at EOF.
 
         Used by the playback/download layer to pull binary media frames off the
-        same socket after a stream has been started.
+        same socket after a stream has been started. A stream that ends or stalls
+        in the middle of a frame raises :class:`XMConnectionError`.
         """
         header = self._recv_exact(20)
-        if not header or len(header) < 20:
+        if not header:
             return None, None
+        if len(header) < 20:
+            raise XMConnectionError("stream cut inside a frame header")
         _h, _v, _s, _seq, _t, _c, msgid, length = _HEADER.unpack(header)
-        payload = self._recv_exact(length) if length else b""
-        if length and payload is None:
-            return None, None
+        payload = (self._recv_exact(length) or b"") if length else b""
+        if len(payload) < length:
+            raise XMConnectionError(f"stream cut inside a frame ({len(payload)} of {length} bytes)")
         return msgid, payload
 
     # -- authentication -------------------------------------------------------

@@ -21,6 +21,15 @@ MEDIA_MSGID = {"DownloadStart": 1426, "Start": 1422}
 DOWNLOAD_MEDIA_MSGID = MEDIA_MSGID["DownloadStart"]
 
 
+def _is_truncated(received: int, expected: int) -> bool:
+    """True if a stream that ended after *received* bytes is missing footage.
+
+    The listed length matched the received bytes exactly on the tested cameras, but it
+    is given in whole kilobytes, so allow for rounding (and up to 1% on long files).
+    """
+    return expected - received > max(1023, expected // 100)
+
+
 def _times(rec: Recording) -> tuple:
     raw = rec.raw or {}
     start = raw.get("BeginTime") or (rec.begin_time.strftime(TIME_FMT) if rec.begin_time else None)
@@ -46,6 +55,10 @@ def iter_recording(
     *idle_timeout* (20 s) on every download. Otherwise it ends when the camera
     closes the stream or nothing arrives for *idle_timeout* seconds.
     ``Stop`` is sent in a ``finally`` block.
+
+    Raises :class:`~xmcam.exceptions.DownloadError` if the stream ends well before the
+    listed length (connection lost, camera stalled): the footage is then truncated.
+    With ``stop_at_length=False`` the listed length is ignored altogether.
     """
     start, end = _times(recording)
     param = {
@@ -83,6 +96,10 @@ def iter_recording(
         while True:
             msgid, payload = cam.read_frame()
             if msgid is None:
+                if _is_truncated(received, expected):
+                    raise DownloadError(
+                        f"download of {recording.filename} ended early ({received} of {expected} bytes)"
+                    )
                 break
             if msgid == DOWNLOAD_MEDIA_MSGID and payload:
                 received += len(payload)
@@ -111,7 +128,11 @@ def download_recording(
     idle_timeout: float = 20,
     stop_at_length: bool = True,
 ) -> int:
-    """Download *recording* to *out_path*; return the number of bytes written."""
+    """Download *recording* to *out_path*; return the number of bytes written.
+
+    If the download breaks off, the error from :func:`iter_recording` is raised and the
+    data received so far stays in *out_path*.
+    """
     total = 0
     with open(out_path, "wb") as fh:
         for chunk in iter_recording(cam, recording, channel, stream, idle_timeout, stop_at_length):

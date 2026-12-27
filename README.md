@@ -62,6 +62,10 @@ export XMCAM_USER=... XMCAM_PASS=...
 xmcam pull 192.0.2.10 --start "2026-11-10 08:00:00" --end "2026-11-10 09:00:00" --out ./footage
 ```
 
+`pull` skips files that are already in the output directory, so an interrupted run can
+simply be repeated. A download that breaks off is reported as an error and its data is
+kept as `*.xmraw.part` (never as a finished file); the next run fetches it again.
+
 ## Quick start (library)
 
 ```python
