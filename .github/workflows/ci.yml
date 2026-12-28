@@ -10,10 +10,14 @@ on:
     branches:
       - 'main'
 
+permissions:
+  contents: read
+
 jobs:
   test:
     name: Test and Lint
-    runs-on: ubuntu-latest
+    # Python 3.9 is not available for the Ubuntu 26.04 image behind ubuntu-latest
+    runs-on: ${{ matrix.python-version == '3.9' && 'ubuntu-24.04' || 'ubuntu-latest' }}
     strategy:
       fail-fast: false
       matrix:
@@ -51,6 +55,7 @@ jobs:
     runs-on: ubuntu-latest
     if: startsWith(github.ref, 'refs/tags/v')
     permissions:
+      contents: read
       id-token: write # OIDC authentication with PyPI (trusted publishing)
 
     steps:

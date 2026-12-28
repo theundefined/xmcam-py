@@ -32,7 +32,10 @@ def get_time(cam: DVRIPClient, onvif_port: int = 8899) -> Optional[datetime]:
     Tries the DVRIP ``OPTimeQuery`` first, then falls back to ONVIF
     ``GetSystemDateAndTime`` (which the tested firmwares answer reliably).
     """
-    reply = cam.send(TIME_QUERY_MSGID, {"Name": "OPTimeQuery", "SessionID": cam.session_hex})
+    try:
+        reply = cam.send(TIME_QUERY_MSGID, {"Name": "OPTimeQuery", "SessionID": cam.session_hex})
+    except XMCamError:  # no answer at all
+        reply = None
     if isinstance(reply, dict):
         raw = reply.get("OPTimeQuery")
         if isinstance(raw, str):

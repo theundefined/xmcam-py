@@ -4,7 +4,7 @@ import pytest
 from conftest import build_frame, json_frame
 
 from xmcam.dvrip import DVRIPClient
-from xmcam.exceptions import DownloadError
+from xmcam.exceptions import DownloadError, XMCamError, XMConnectionError
 from xmcam.models import Recording
 from xmcam.playback import MEDIA_MSGID, download_recording, iter_recording
 
@@ -102,3 +102,58 @@ def test_unknown_length_reads_until_stream_ends(fake_socket_factory, tmp_path):
     inbound = json_frame(1425, {"Ret": 100}) + build_frame(1426, b"AAAA") + build_frame(1426, b"BBBB")
     cam, _ = _cam(fake_socket_factory, inbound)
     assert download_recording(cam, _sized(0), tmp_path / "o.bin") == 8
+
+
+def test_stream_ending_early_is_an_error(fake_socket_factory, tmp_path):
+    """The connection dropped half-way: the file is truncated, which must not look like success."""
+    inbound = json_frame(1425, {"Ret": 100}) + build_frame(1426, b"A" * 5000)
+    cam, sock = _cam(fake_socket_factory, inbound)
+    with pytest.raises(DownloadError, match="5000 of 10240 bytes"):
+        download_recording(cam, _sized(10240), tmp_path / "o.bin")
+    assert b"Stop" in bytes(sock.sent)
+
+
+def test_listed_length_is_rounded_to_kilobytes(fake_socket_factory, tmp_path):
+    inbound = json_frame(1425, {"Ret": 100}) + build_frame(1426, b"A" * 9300)
+    cam, _ = _cam(fake_socket_factory, inbound)
+    assert download_recording(cam, _sized(10240), tmp_path / "o.bin") == 9300
+
+
+def test_stream_cut_inside_a_frame_is_an_error(fake_socket_factory, tmp_path):
+    """Detected even when the listed length is unknown."""
+    inbound = json_frame(1425, {"Ret": 100}) + build_frame(1426, b"A" * 1000)[:-300]
+    cam, _ = _cam(fake_socket_factory, inbound)
+    with pytest.raises(XMCamError, match="cut inside a frame"):
+        download_recording(cam, _sized(0), tmp_path / "o.bin")
+
+
+def test_connection_reset_is_an_xmcam_error(fake_socket_factory, tmp_path):
+    cam, sock = _cam(fake_socket_factory, json_frame(1425, {"Ret": 100}) + build_frame(1426, b"AAAA"))
+    plain_recv = sock.recv
+
+    def recv(n):
+        if not sock.inbound:
+            raise ConnectionResetError("reset by peer")
+        return plain_recv(n)
+
+    sock.recv = recv
+    with pytest.raises(XMConnectionError, match="reset by peer"):
+        download_recording(cam, _sized(0), tmp_path / "o.bin")
+
+
+@pytest.mark.parametrize("after_claim", [None, b""])
+def test_failed_start_keeps_the_existing_file(fake_socket_factory, tmp_path, after_claim):
+    """Claim refused, or no data at all: what an earlier attempt saved must survive."""
+    out = tmp_path / "o.bin"
+    out.write_bytes(b"EARLIER")
+    ret = 103 if after_claim is None else 100
+    cam, _ = _cam(fake_socket_factory, json_frame(1425, {"Ret": ret}) + (after_claim or b""))
+    with pytest.raises(DownloadError):
+        download_recording(cam, _sized(10240), out)
+    assert out.read_bytes() == b"EARLIER"
+
+
+def test_empty_stream_still_creates_an_empty_file(fake_socket_factory, tmp_path):
+    cam, _ = _cam(fake_socket_factory, json_frame(1425, {"Ret": 100}))
+    assert download_recording(cam, _sized(0), tmp_path / "o.bin") == 0
+    assert (tmp_path / "o.bin").read_bytes() == b""

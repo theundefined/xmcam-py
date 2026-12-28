@@ -175,4 +175,6 @@ def archive_span(
     """Return ``(oldest, newest)`` recordings, or ``(None, None)`` if empty."""
     oldest = find_oldest(cam, lookback_days, channel, filetype, stream)
     newest = find_newest(cam, 48, channel, filetype, stream)
+    if oldest is not None and newest is None:  # the camera stopped recording days ago
+        newest = find_newest(cam, lookback_days * 24, channel, filetype, stream)
     return oldest, newest

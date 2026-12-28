@@ -54,7 +54,10 @@ def codec_from_es(es: bytes, scan_limit: int = 2_000_000) -> str | None:
                 continue
             t265 = (b >> 1) & 0x3F
             t264 = b & 0x1F
-            if 16 <= t265 <= 34:  # HEVC: IRAP slices (16-21) + VPS/SPS/PPS (32-34)
+            # HEVC: IRAP slices (16-21) + VPS/SPS/PPS (32-34). Their second header byte is
+            # always 1 (layer 0, temporal id 0); without that check H.264 slices (0x41, 0x21)
+            # and SPS/PPS (0x27, 0x28) would match too.
+            if (16 <= t265 <= 21 or 32 <= t265 <= 34) and not b & 1 and es[i + 4] == 1:
                 return "h265"
             if t264 in (5, 7, 8):  # H.264: IDR slice / SPS / PPS
                 return "h264"

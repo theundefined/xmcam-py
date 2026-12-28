@@ -1,11 +1,13 @@
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import pytest
 from conftest import json_frame
 
+from xmcam import files
 from xmcam.dvrip import DVRIPClient
 from xmcam.exceptions import ProtocolError
 from xmcam.files import find_newest, find_oldest, list_recordings, list_recordings_range
+from xmcam.models import Recording
 
 E1 = {
     "FileName": "/idea0/2026-11-10/001/00.00.00-00.05.00[R][@1][0].h264",
@@ -112,3 +114,15 @@ def test_find_newest(fake_socket_factory):
     cam, _ = _cam(fake_socket_factory, json_frame(1441, {"Ret": 100, "OPFileQuery": [E1, E2, E3]}))
     rec = find_newest(cam)
     assert rec is not None and rec.filename == E3["FileName"]
+
+
+def test_archive_span_when_recording_stopped_days_ago(monkeypatch):
+    """Nothing in the last 48 h must not make the whole archive look empty."""
+    begin = datetime.now().replace(microsecond=0) - timedelta(days=5)
+    old = Recording(filename="a", begin_time=begin, end_time=begin + timedelta(minutes=5))
+
+    def fake_list(cam, start, end, *args, **kwargs):
+        return [old] if start <= begin <= end else []
+
+    monkeypatch.setattr(files, "list_recordings", fake_list)
+    assert files.archive_span(None, lookback_days=30) == (old, old)

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import shlex
 import sys
 import time
 from datetime import datetime
@@ -20,7 +21,7 @@ from pathlib import Path
 from typing import Optional, Tuple
 
 from .dvrip import DVRIP_PORT, DVRIPClient
-from .exceptions import XMCamError
+from .exceptions import DownloadError, XMCamError
 from .models import TIME_FMT
 
 # --------------------------------------------------------------------------
@@ -57,6 +58,14 @@ def _resolve_credentials(host: str, user: Optional[str], password: Optional[str]
     except XMCamError:
         pass
     return (user or "admin"), (password or ""), "manual"
+
+
+def _time_arg(text: str) -> str:
+    try:
+        datetime.strptime(text, TIME_FMT)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f'invalid time {text!r}, expected "YYYY-MM-DD HH:MM:SS"')
+    return text
 
 
 def _connect(args) -> DVRIPClient:
@@ -200,26 +209,50 @@ def cmd_pull(args) -> None:
                 print(f"[{i}/{len(recs)}] skip (exists) {final.name}")
                 done += 1
                 continue
+            # Work under temporary names: a non-empty final file is skipped by the next run,
+            # so it must never be a partial one.
             raw_path = outdir / (name + ".xmraw")
-            if i > 1:
-                cam.relogin()  # fresh connection per file (XM reserves the channel)
+            raw_part = outdir / (name + ".xmraw.part")
+            mp4_part = outdir / (name + ".part.mp4")
 
             size = rec.length_bytes
 
-            def progress(written: int, _size=size, _i=i, _name=name) -> None:
+            # What an earlier run kept of this file: see the DownloadError handling below.
+            earlier = raw_part.stat().st_size if raw_part.exists() else 0
+            written = 0
+
+            def progress(n: int, _size=size, _i=i, _name=name) -> None:
+                nonlocal written
+                written = n
                 pct = (written / _size * 100) if _size else 0
                 sys.stdout.write(f"\r[{_i}/{len(recs)}] {_name}  {_human(written)} ({pct:4.0f}%)")
                 sys.stdout.flush()
 
             t0 = time.time()
             try:
-                written = download_recording(
-                    cam, rec, raw_path, progress=progress, channel=args.channel, stream=args.stream
-                )
+                if i > 1:
+                    cam.relogin()  # fresh connection per file (XM reserves the channel)
+                try:
+                    written = download_recording(
+                        cam, rec, raw_part, progress=progress, channel=args.channel, stream=args.stream
+                    )
+                except DownloadError as exc:
+                    # Some firmware may list more than it has. The same number of bytes twice, without
+                    # a connection error, is all there is; without this the file could never be pulled.
+                    if written == 0 or written != earlier:
+                        raise
+                    print(f"\r[{i}/{len(recs)}] WARNING {name}: {exc}; same as the last time, accepting it")
+                raw_part.replace(raw_path)
                 dt = time.time() - t0
                 rate = f"{_human(written / dt)}/s" if dt else ""
                 if to_mp4:
-                    ok = convert_raw(raw_path, final, keep_raw=args.keep_raw)
+                    try:
+                        ok = convert_raw(raw_path, mp4_part, keep_raw=args.keep_raw)
+                        if ok:
+                            mp4_part.replace(final)
+                    finally:
+                        if mp4_part.exists():
+                            mp4_part.unlink()
                     status = "OK" if ok else "RAW (convert failed)"
                 else:
                     status = "OK"
@@ -227,18 +260,19 @@ def cmd_pull(args) -> None:
                 done += 1
             except XMCamError as exc:
                 print(f"\r[{i}/{len(recs)}] ERROR {name}: {exc}")
+                if raw_part.exists():
+                    print(f"    incomplete data kept; run pull again, or: xmcam convert {shlex.quote(str(raw_part))}")
         print(f"\nDownloaded {done}/{len(recs)} file(s) to {outdir}")
     finally:
         cam.close()
 
 
 def cmd_retention(args) -> None:
-    from .files import find_newest, find_oldest, list_recordings_range
+    from .files import archive_span, list_recordings_range
 
     cam = _connect(args)
     try:
-        oldest = find_oldest(cam, args.lookback_days, channel=args.channel, stream=args.stream)
-        newest = find_newest(cam, channel=args.channel, stream=args.stream)
+        oldest, newest = archive_span(cam, args.lookback_days, channel=args.channel, stream=args.stream)
         if not oldest or not newest or not oldest.begin_time or not newest.begin_time:
             print("No recordings found (try a larger --lookback-days).")
             return
@@ -392,8 +426,8 @@ def build_parser() -> argparse.ArgumentParser:
     for name, helptext, func in (("list", "list recordings", cmd_list), ("pull", "download recordings", cmd_pull)):
         sp = sub.add_parser(name, help=helptext)
         add_auth(sp)
-        sp.add_argument("--start", default=f"{today} 00:00:00", help='"YYYY-MM-DD HH:MM:SS"')
-        sp.add_argument("--end", default=f"{today} 23:59:59", help='"YYYY-MM-DD HH:MM:SS"')
+        sp.add_argument("--start", type=_time_arg, default=f"{today} 00:00:00", help='"YYYY-MM-DD HH:MM:SS"')
+        sp.add_argument("--end", type=_time_arg, default=f"{today} 23:59:59", help='"YYYY-MM-DD HH:MM:SS"')
         sp.add_argument("--channel", type=int, default=0)
         sp.add_argument("--type", default="h264", choices=["h264", "jpg"])
         sp.add_argument("--stream", default="Main", choices=["Main", "Sub"])
@@ -414,8 +448,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     mo = sub.add_parser("motion", help="list motion-detection events (a motion timeline)")
     add_auth(mo)
-    mo.add_argument("--start", default=f"{today} 00:00:00", help='"YYYY-MM-DD HH:MM:SS"')
-    mo.add_argument("--end", default=f"{today} 23:59:59", help='"YYYY-MM-DD HH:MM:SS"')
+    mo.add_argument("--start", type=_time_arg, default=f"{today} 00:00:00", help='"YYYY-MM-DD HH:MM:SS"')
+    mo.add_argument("--end", type=_time_arg, default=f"{today} 23:59:59", help='"YYYY-MM-DD HH:MM:SS"')
     mo.add_argument("--channel", type=int, default=0)
     mo.add_argument("--stream", default="Main", choices=["Main", "Sub"])
     mo.set_defaults(func=cmd_motion)
@@ -472,7 +506,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     st = sub.add_parser("synctime", help="read or set the camera clock")
     add_auth(st)
-    st.add_argument("--set", help='set this time ("YYYY-MM-DD HH:MM:SS") instead of now')
+    st.add_argument("--set", type=_time_arg, help='set this time ("YYYY-MM-DD HH:MM:SS") instead of now')
     st.add_argument("--show", action="store_true", help="only show the current camera time")
     st.set_defaults(func=cmd_synctime)
 

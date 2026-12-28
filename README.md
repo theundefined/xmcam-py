@@ -62,6 +62,13 @@ export XMCAM_USER=... XMCAM_PASS=...
 xmcam pull 192.0.2.10 --start "2026-11-10 08:00:00" --end "2026-11-10 09:00:00" --out ./footage
 ```
 
+`pull` skips files that are already in the output directory, so an interrupted run can
+simply be repeated. A download that breaks off is reported as an error and its data is
+kept as `*.xmraw.part` (never as a finished file); the next run fetches it again. If that
+run ends at exactly the same length without a connection error, the camera has no more data
+than that and the file is accepted with a warning. To use incomplete data right away:
+`xmcam convert FILE.xmraw.part --out FILE.mp4`.
+
 ## Quick start (library)
 
 ```python
@@ -72,6 +79,10 @@ with DVRIPClient("192.0.2.10", user="rryp", password="...") as cam:
     for rec in list_recordings(cam, "2026-11-10 08:00:00", "2026-11-10 09:00:00"):
         print(rec.begin_time, rec.length_bytes, rec.filename)
 ```
+
+`iter_recording` and `download_recording` (in `xmcam.playback`) raise an `XMCamError` when
+the stream breaks off before the listed length; `download_recording` then leaves the
+incomplete data in the output file. Pass `stop_at_length=False` to ignore the listed length.
 
 ## Security & ethics
 

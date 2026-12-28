@@ -8,6 +8,7 @@ from datetime import datetime
 
 import pytest
 
+from xmcam import onvif
 from xmcam.dvrip import DVRIPClient
 from xmcam.exceptions import XMCamError
 from xmcam.timesync import get_time, set_time, sync_to_host
@@ -48,6 +49,12 @@ class TestGetTime:
     def test_returns_none_on_unparseable_value(self, fake_socket_factory):
         fake_socket_factory(json_frame(1453, {"Ret": 100, "OPTimeQuery": "not a date"}))
         assert get_time(_new_cam()) is None
+
+    def test_falls_back_to_onvif_when_camera_does_not_answer(self, fake_socket_factory, monkeypatch):
+        fake_socket_factory(b"")  # no reply at all, as on the tested firmwares
+        when = datetime(2026, 11, 10, 12, 0, 0)
+        monkeypatch.setattr(onvif, "get_system_time", lambda host, port=8899: when)
+        assert get_time(_new_cam()) == when
 
 
 class TestSetTime:
