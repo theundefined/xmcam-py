@@ -34,5 +34,9 @@ class DownloadError(XMCamError):
     """A recording could not be claimed or streamed from the camera."""
 
 
+class AudioError(XMCamError):
+    """The camera speaker or microphone could not be used."""
+
+
 class OnvifError(XMCamError):
     """An anonymous ONVIF request failed or returned a SOAP fault."""

@@ -30,6 +30,8 @@ gap with a clean, dependency-free API and a scriptable CLI.
   A-law) is kept (encoded to AAC), with the video re-timed from the audio clock so
   picture and sound stay in sync. `xmcam.XmDemuxer` demuxes incrementally for streaming.
 - **Live** — build RTSP URLs and grab JPEG snapshots.
+- **Speaker and microphone** — play any file or URL through the camera speaker
+  (`xmcam play`, needs `ffmpeg`) and record its microphone (`xmcam record`).
 - **PTZ** — pan/tilt/zoom over ONVIF where the hardware supports it.
 - **Config backup** and **clock sync**.
 - **Zero runtime dependencies** — pure standard library. `ffmpeg` is optional
@@ -68,6 +70,16 @@ kept as `*.xmraw.part` (never as a finished file); the next run fetches it again
 run ends at exactly the same length without a connection error, the camera has no more data
 than that and the file is accepted with a warning. To use incomplete data right away:
 `xmcam convert FILE.xmraw.part --out FILE.mp4`.
+
+## Speaker and microphone
+
+```bash
+xmcam play 192.0.2.10 doorbell.mp3 --volume 40   # file or URL, needs ffmpeg
+xmcam record 192.0.2.10 --seconds 30 --out garage.wav
+```
+
+Audio is 8 kHz mono G.711 A-law both ways, so expect telephone quality. The camera
+accepts one talk session at a time, shared with the talk button of the phone app.
 
 ## Quick start (library)
 

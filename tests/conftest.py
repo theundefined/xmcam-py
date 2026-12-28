@@ -58,6 +58,9 @@ class FakeSocket:
     def settimeout(self, value) -> None:
         self._timeout = value
 
+    def shutdown(self, how) -> None:
+        pass
+
     def close(self) -> None:
         self.closed = True
 

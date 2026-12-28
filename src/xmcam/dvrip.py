@@ -114,6 +114,7 @@ class DVRIPClient:
         self.packet_count: int = 0
         self.alive_time: int = 20
         self.last_login_ret: Optional[int] = None
+        self._plaintext_login = False  # remembered after the first success, see login()
 
     # -- connection management ------------------------------------------------
     def connect(self) -> None:
@@ -197,6 +198,12 @@ class DVRIPClient:
             return None
         return self._recv_json()
 
+    def send_binary(self, msgid: int, payload: bytes) -> None:
+        """Send a raw media frame (no JSON terminator, no reply expected)."""
+        header = _SEND_HEADER.pack(0xFF, 0, self.session, self.packet_count, msgid, len(payload))
+        self.packet_count += 1
+        self._send_all(header + payload)
+
     def _recv_json(self) -> dict:
         """Read one reply, reassembling multi-packet JSON, and parse it."""
         buf = bytearray()
@@ -253,6 +260,8 @@ class DVRIPClient:
         candidates = [sofia_hash(self.password)]
         if self.password and self.password not in candidates:
             candidates.append(self.password)  # plaintext fallback (newer XM firmware)
+        if self._plaintext_login:
+            candidates.reverse()  # do not repeat a known-bad attempt on every relogin
 
         last: Optional[dict] = None
         for index, pw in enumerate(candidates):
@@ -269,6 +278,7 @@ class DVRIPClient:
             if resp and resp.get("Ret") in OK_CODES:
                 self.session = int(resp["SessionID"], 16)
                 self.alive_time = resp.get("AliveInterval", 20)
+                self._plaintext_login = pw == self.password
                 return True
             # Account locked: do not keep hammering.
             if resp and resp.get("Ret") == 205:

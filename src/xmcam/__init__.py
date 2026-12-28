@@ -10,6 +10,7 @@ The package is organised into focused modules:
 * :mod:`xmcam.playback`    - download/stream recordings (OPPlayBack)
 * :mod:`xmcam.media`       - demux the XM container and remux to MP4
 * :mod:`xmcam.live`        - live RTSP URLs and JPEG snapshots
+* :mod:`xmcam.audio`       - play through the speaker, record the microphone
 * :mod:`xmcam.ptz`         - PTZ control (where supported)
 * :mod:`xmcam.config_backup` - export/import camera configuration
 * :mod:`xmcam.timesync`    - read/set the camera clock
@@ -24,6 +25,7 @@ from importlib.metadata import version as _pkg_version
 
 from .dvrip import DVRIP_PORT, DVRIPClient, OK_CODES, RET_MEANING, sofia_hash
 from .exceptions import (
+    AudioError,
     DownloadError,
     LoginError,
     OnvifError,
@@ -35,6 +37,7 @@ from .models import Camera, Credentials, DeviceInfo, Recording, StreamUri
 
 # High-level modules and their most-used entry points.
 from . import (  # noqa: E402
+    audio,
     config_backup,
     credentials,
     discovery,
@@ -46,6 +49,7 @@ from . import (  # noqa: E402
     ptz,
     timesync,
 )
+from .audio import ffmpeg_alaw, iter_microphone, play_alaw, record_wav
 from .credentials import recover_credentials
 from .discovery import discover
 from .files import archive_span, find_newest, find_oldest, list_recordings, list_recordings_range
@@ -73,6 +77,7 @@ __all__ = [
     "LoginError",
     "DownloadError",
     "OnvifError",
+    "AudioError",
     # high-level entry points
     "discover",
     "recover_credentials",
@@ -87,7 +92,12 @@ __all__ = [
     "XmDemuxer",
     "convert_raw",
     "have_ffmpeg",
+    "play_alaw",
+    "ffmpeg_alaw",
+    "iter_microphone",
+    "record_wav",
     # modules
+    "audio",
     "discovery",
     "onvif",
     "credentials",

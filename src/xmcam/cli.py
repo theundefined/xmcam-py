@@ -1,7 +1,7 @@
 """Command-line interface for :mod:`xmcam`.
 
 Subcommands: ``discover``, ``creds``, ``info``, ``list``, ``pull``,
-``snapshot``, ``stream-url``, ``ptz``, ``config``, ``synctime``.
+``snapshot``, ``play``, ``record``, ``stream-url``, ``ptz``, ``config``, ``synctime``.
 
 Credentials come from ``--user/--password`` or the ``XMCAM_USER`` / ``XMCAM_PASS``
 environment variables. When no password is available, DVRIP subcommands try to
@@ -394,6 +394,27 @@ def cmd_synctime(args) -> None:
 # --------------------------------------------------------------------------
 # parser
 # --------------------------------------------------------------------------
+def cmd_play(args) -> None:
+    from .audio import ffmpeg_alaw, play_alaw
+
+    cam = _connect(args)
+    source = ffmpeg_alaw(args.source)
+    try:
+        seconds = play_alaw(cam, source, gain=lambda: args.volume / 100)
+    finally:
+        source.close()
+    print(f"[{args.host}] played {seconds:.1f}s")
+
+
+def cmd_record(args) -> None:
+    from .audio import record_wav
+
+    cam = _connect(args)
+    out = args.out or f"{args.host}_{datetime.now():%Y%m%d_%H%M%S}.wav"
+    seconds = record_wav(cam, out, args.seconds)
+    print(f"[{args.host}] recorded {seconds:.1f}s -> {out}")
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="xmcam",
@@ -475,6 +496,18 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--channel", type=int, default=0)
     s.add_argument("--out", help="output file (default <host>_<timestamp>.jpg)")
     s.set_defaults(func=cmd_snapshot)
+
+    pl = sub.add_parser("play", help="play a file or URL through the camera speaker (needs ffmpeg)")
+    add_auth(pl)
+    pl.add_argument("source", help="audio file or URL, anything ffmpeg can read")
+    pl.add_argument("--volume", type=float, default=100, help="software volume in percent (default 100)")
+    pl.set_defaults(func=cmd_play)
+
+    rc = sub.add_parser("record", help="record the camera microphone to a WAV file")
+    add_auth(rc)
+    rc.add_argument("--seconds", type=float, default=10)
+    rc.add_argument("--out", help="output file (default <host>_<timestamp>.wav)")
+    rc.set_defaults(func=cmd_record)
 
     su = sub.add_parser("stream-url", help="print RTSP stream URLs (via anonymous ONVIF)")
     su.add_argument("host")
